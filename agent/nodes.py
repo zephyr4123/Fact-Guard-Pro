@@ -1,10 +1,13 @@
 """LangGraph 节点定义
 
-定义事实核查 Agent 的各个节点逻辑。
+定义事实核查 Agent 的各个节点逻辑，实现基于 WebSearch 的完整工具调用流程。
 """
 
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, ToolMessage, SystemMessage, HumanMessage
+from langchain_openai import ChatOpenAI
+from langgraph.prebuilt import ToolNode
 from langgraph.types import Command, interrupt
+import uuid
 
 from agent.logger import setup_logger
 from agent.config import config
@@ -12,40 +15,11 @@ from agent.config import config
 logger = setup_logger(__name__, level=config.log_level)
 
 
-def extract_claim_node(state):
-    """提取待核查声明节点
+def call_search_node(state):
+    """强制搜索节点
 
-    从用户输入中提取核心主张/问题。
-
-    Args:
-        state: 当前状态
-
-    Returns:
-        更新后的状态
-    """
-    logger.info("节点: extract_claim_node")
-
-    # 获取最后一条用户消息
-    last_message = state["messages"][-1]
-    user_query = last_message.content if hasattr(last_message, "content") else str(last_message)
-
-    logger.debug(f"用户查询: {user_query}")
-
-    return {
-        "claim": user_query,
-        "search_query": user_query,
-        "search_iterations": 0,
-        "max_iterations": 3,
-        "evidence_list": [],
-        "verified_sources": [],
-        "messages": [AIMessage(content=f"📋 开始核查: {user_query}")],
-    }
-
-
-def search_evidence_node(state):
-    """搜索证据节点
-
-    使用 Tavily 搜索相关证据。
+    基于 WebSearch 的 Agent，必须先调用搜索工具。
+    创建带 tool_calls 的 AIMessage，触发工具执行。
 
     Args:
         state: 当前状态
@@ -53,24 +27,66 @@ def search_evidence_node(state):
     Returns:
         更新后的状态
     """
-    logger.info("节点: search_evidence_node")
+    logger.info("节点: call_search_node")
 
     from agent.tools import TavilyWebSearchTool
 
-    search_query = state.get("search_query", state.get("claim"))
+    # 获取搜索查询
+    claim = state.get("claim")
     iterations = state.get("search_iterations", 0)
+    search_query = state.get("search_query", claim)
 
-    logger.debug(f"搜索查询: {search_query}, 轮次: {iterations + 1}")
+    logger.debug(f"强制搜索: {search_query}, 轮次: {iterations + 1}")
 
-    # 执行搜索
+    # 创建工具调用 ID
+    tool_call_id = str(uuid.uuid4())
+
+    # 创建带 tool_calls 的 AIMessage（模拟 LLM 的工具调用决策）
+    tool_call_message = AIMessage(
+        content=f"正在搜索: {search_query}",
+        tool_calls=[
+            {
+                "name": "tavily_search",
+                "args": {"query": search_query},
+                "id": tool_call_id,
+            }
+        ]
+    )
+
+    return {
+        "messages": [tool_call_message],
+    }
+
+
+def update_evidence_node(state):
+    """更新证据节点
+
+    处理工具执行后的 ToolMessage，更新 evidence_list。
+
+    Args:
+        state: 当前状态
+
+    Returns:
+        更新后的状态
+    """
+    logger.info("节点: update_evidence_node")
+
+    import json
+
+    # 获取最后一条 ToolMessage
+    last_message = state["messages"][-1]
+    if not isinstance(last_message, ToolMessage):
+        logger.warning("最后一条消息不是 ToolMessage，跳过更新")
+        return {}
+
     try:
-        tavily_tool = TavilyWebSearchTool()
-        search_results = tavily_tool.execute(search_query)
-
-        logger.debug(f"原始搜索结果类型: {type(search_results)}")
-        logger.debug(f"原始搜索结果内容: {search_results}")
+        # 检查消息内容是否为空
+        if not last_message.content or last_message.content.strip() == "":
+            logger.warning("ToolMessage 内容为空，跳过更新")
+            return {}
 
         # 解析搜索结果
+        search_results = json.loads(last_message.content)
         evidence = []
 
         # Tavily 返回的是字典，包含 'results' 键
@@ -84,44 +100,86 @@ def search_evidence_node(state):
                     "content": result.get("content", ""),
                     "score": result.get("score", 0),
                 })
-        # 如果直接返回列表（向后兼容）
-        elif isinstance(search_results, list):
-            for idx, result in enumerate(search_results, 1):
-                if isinstance(result, dict):
-                    evidence.append({
-                        "id": idx,
-                        "title": result.get("title", "无标题"),
-                        "url": result.get("url", ""),
-                        "content": result.get("content", ""),
-                        "score": result.get("score", 0),
-                    })
 
-        logger.info(f"找到 {len(evidence)} 条证据")
-
-        # 格式化搜索结果消息
-        result_text = f"\n🔍 第 {iterations + 1} 轮搜索结果 (共 {len(evidence)} 条):\n\n"
-        for item in evidence:
-            result_text += f"{item['id']}. {item['title']}\n"
-            result_text += f"   📎 {item['url']}\n"
-            result_text += f"   📝 {item['content'][:200]}...\n\n"
+        logger.info(f"更新 {len(evidence)} 条证据")
 
         return {
             "evidence_list": state.get("evidence_list", []) + evidence,
-            "search_iterations": iterations + 1,
-            "messages": [AIMessage(content=result_text)],
+            "search_iterations": state.get("search_iterations", 0) + 1,
+        }
+
+    except json.JSONDecodeError as e:
+        logger.error(f"JSON解析失败: {str(e)}, 原始内容: {last_message.content[:200]}")
+        return {}
+    except Exception as e:
+        logger.error(f"更新证据失败: {str(e)}")
+        return {}
+
+
+def agent_analyze_node(state):
+    """Agent 分析节点
+
+    LLM 分析搜索结果，总结证据质量。
+
+    Args:
+        state: 当前状态
+
+    Returns:
+        更新后的状态
+    """
+    logger.info("节点: agent_analyze_node")
+
+    claim = state.get("claim")
+    iterations = state.get("search_iterations", 0)
+    evidence_count = len(state.get("evidence_list", []))
+
+    logger.debug(f"分析证据: 轮次 {iterations}, 证据数 {evidence_count}")
+
+    # 构建系统提示
+    system_prompt = f"""你是一个事实核查助手。请分析搜索结果的质量。
+
+当前状态:
+- 搜索轮次: {iterations}
+- 累计证据: {evidence_count} 条
+
+请简要总结:
+1. 搜索结果的相关性
+2. 证据的可信度
+3. 是否需要更多证据"""
+
+    try:
+        llm = ChatOpenAI(
+            model=config.llm.model,
+            api_key=config.llm.api_key,
+            base_url=config.llm.base_url,
+            temperature=0.7,
+        )
+
+        # 使用完整消息历史（包含 ToolMessage）
+        messages = [
+            SystemMessage(content=system_prompt),
+            *state["messages"],
+        ]
+
+        # LLM 分析
+        response = llm.invoke(messages)
+        logger.debug(f"LLM 分析: {response.content[:100]}...")
+
+        return {
+            "messages": [response],
         }
 
     except Exception as e:
-        logger.error(f"搜索失败: {str(e)}")
+        logger.error(f"Agent 分析失败: {str(e)}")
         return {
-            "messages": [AIMessage(content=f"❌ 搜索失败: {str(e)}")],
+            "messages": [AIMessage(content=f"❌ 分析失败: {str(e)}")],
         }
 
 
 def review_evidence_node(state):
     """证据审查节点 (带 interrupt)
 
-    展示搜索结果，等待用户评分和决策。
+    展示搜索结果和 Agent 分析，等待用户评分和决策。
 
     Args:
         state: 当前状态
@@ -149,8 +207,7 @@ def review_evidence_node(state):
 5 - 已经足够，可以生成结论
 
 请输入评分和下一步操作:
-- 输入 1-2: 系统将优化搜索策略继续搜索
-- 输入 3: 继续当前策略搜索
+- 输入 1-3: 继续搜索
 - 输入 4: 输入要深度验证的证据编号(如: 4 url=1)
 - 输入 5: 生成最终结论
 """
@@ -168,18 +225,7 @@ def review_evidence_node(state):
         score = int(parts[0])
 
         # 根据评分决定下一步
-        if score <= 2:
-            # 优化搜索策略
-            new_query = state.get("claim") + " 详细信息 事实"
-            return Command(
-                goto="search_evidence",
-                update={
-                    "quality_score": score,
-                    "search_query": new_query,
-                    "messages": [AIMessage(content=f"🔄 评分 {score}/5，优化搜索策略...")],
-                }
-            )
-        elif score == 3:
+        if score <= 3:
             # 继续搜索
             if iterations >= max_iterations:
                 return Command(
@@ -190,10 +236,17 @@ def review_evidence_node(state):
                     }
                 )
             else:
+                # 优化搜索查询
+                if score <= 2:
+                    new_query = state.get("claim") + " 详细信息 事实"
+                else:
+                    new_query = state.get("claim")
+
                 return Command(
-                    goto="search_evidence",
+                    goto="call_search",
                     update={
                         "quality_score": score,
+                        "search_query": new_query,
                         "messages": [AIMessage(content=f"🔄 评分 {score}/5，继续搜索...")],
                     }
                 )
@@ -216,7 +269,7 @@ def review_evidence_node(state):
 
             # 如果没有指定URL，继续搜索
             return Command(
-                goto="search_evidence",
+                goto="call_search",
                 update={
                     "quality_score": score,
                     "messages": [AIMessage(content="⚠️ 未指定验证目标，继续搜索...")],
@@ -236,7 +289,7 @@ def review_evidence_node(state):
         logger.error(f"解析用户输入失败: {str(e)}")
         # 默认继续搜索
         return Command(
-            goto="search_evidence",
+            goto="call_search",
             update={
                 "messages": [AIMessage(content="⚠️ 输入格式错误，继续搜索...")],
             }
@@ -271,7 +324,7 @@ def deep_verify_node(state):
 
 
 def generate_verdict_node(state):
-    """生成结论节点
+    """生成结论节点 (流式输出)
 
     基于收集的证据生成事实核查结论。
 
@@ -283,37 +336,29 @@ def generate_verdict_node(state):
     """
     logger.info("节点: generate_verdict_node")
 
-    from langchain_openai import ChatOpenAI
-    from langchain_core.messages import HumanMessage
-
     claim = state.get("claim")
     evidence_list = state.get("evidence_list", [])
     verified_sources = state.get("verified_sources", [])
 
     logger.debug(f"生成结论: {claim}, 证据数: {len(evidence_list)}, 已验证: {len(verified_sources)}")
 
-    # 构建 LLM 提示
-    evidence_text = "\n".join([
-        f"- {e['title']}: {e['content'][:200]}... (来源: {e['url']})"
-        for e in evidence_list
-    ])
+    # 构建系统提示（指导 LLM 如何生成结论）
+    system_prompt = """你是一个专业的事实核查专家。请基于用户的声明和搜索到的证据，生成详细的事实核查结论。
 
-    prompt = f"""
-请基于以下证据对声明进行事实核查:
+结论格式:
+1. **结论**: 真实/部分真实/虚假/无法确定
+2. **可信度**: 高/中/低
+3. **关键支持证据**: 列举最重要的证据
+4. **建议**: 对用户的建议"""
+
+    # 构建用户提示
+    user_prompt = f"""请对以下声明进行事实核查:
 
 **待核查声明**: {claim}
 
-**收集的证据**:
-{evidence_text}
+**已验证的可信来源数量**: {len(verified_sources)} 个
 
-**已验证的可信来源**: {len(verified_sources)} 个
-
-请生成事实核查结论，包括:
-1. 结论(真实/部分真实/虚假/无法确定)
-2. 可信度(高/中/低)
-3. 关键支持证据
-4. 建议
-"""
+请参考之前的搜索结果（完整消息历史），生成详细的事实核查结论。"""
 
     try:
         llm = ChatOpenAI(
@@ -324,15 +369,30 @@ def generate_verdict_node(state):
             max_tokens=1000,
         )
 
-        response = llm.invoke([HumanMessage(content=prompt)])
-        verdict = response.content
+        # 使用完整历史（包含 ToolMessage）
+        messages_for_llm = [
+            SystemMessage(content=system_prompt),
+            *state["messages"],  # 包含完整历史
+            HumanMessage(content=user_prompt),
+        ]
 
+        # 流式生成
+        logger.info("开始流式生成结论...")
+        full_content = ""
+        print("\n📋 事实核查结论:\n")
+
+        for chunk in llm.stream(messages_for_llm):
+            if chunk.content:
+                print(chunk.content, end="", flush=True)
+                full_content += chunk.content
+
+        print()  # 换行
         logger.info("结论生成成功")
 
         return {
-            "verdict": verdict,
+            "verdict": full_content,
             "confidence": "中",  # 简化处理，实际可以从 LLM 响应中提取
-            "messages": [AIMessage(content=f"\n📋 事实核查结论:\n\n{verdict}")],
+            "messages": [AIMessage(content=f"\n📋 事实核查结论:\n\n{full_content}")],
         }
 
     except Exception as e:
@@ -340,3 +400,10 @@ def generate_verdict_node(state):
         return {
             "messages": [AIMessage(content=f"❌ 生成结论失败: {str(e)}")],
         }
+
+
+# 创建工具节点
+from agent.tools import TavilyWebSearchTool
+
+tavily_tool = TavilyWebSearchTool()
+tools_node = ToolNode([tavily_tool.get_langchain_tool()])

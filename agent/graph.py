@@ -10,8 +10,10 @@ from agent.config import config
 from agent.logger import setup_logger
 from agent.state import State
 from agent.nodes import (
-    extract_claim_node,
-    search_evidence_node,
+    call_search_node,
+    tools_node,
+    update_evidence_node,
+    agent_analyze_node,
     review_evidence_node,
     deep_verify_node,
     generate_verdict_node,
@@ -40,12 +42,24 @@ class FactCheckGraph:
     def _build_graph(self) -> StateGraph:
         """构建状态图
 
-        流程:
-        START → extract_claim → search_evidence → review_evidence (interrupt)
-                ↓ (根据用户反馈)
-                ├─ continue_search → search_evidence (评分1-3)
-                ├─ deep_verify → search_evidence (评分4)
-                └─ generate_verdict → END (评分5)
+        基于 WebSearch 的完整工具调用流程:
+        START → call_search (强制搜索)
+                ↓
+                生成 AIMessage(tool_calls=[...])
+                ↓
+                tools (ToolNode 执行搜索)
+                ↓
+                返回 ToolMessage(搜索结果)
+                ↓
+                update_evidence (更新 evidence_list)
+                ↓
+                agent_analyze (LLM 分析搜索结果)
+                ↓
+                review (用户评估)
+                ↓
+                ├─ 继续搜索 → call_search (循环)
+                ├─ 深度验证 → deep_verify → call_search
+                └─ 生成结论 → generate_verdict → END
 
         Returns:
             编译后的状态图
@@ -54,24 +68,38 @@ class FactCheckGraph:
         graph_builder = StateGraph(State)
 
         # 添加节点
-        graph_builder.add_node("extract_claim", extract_claim_node)
-        graph_builder.add_node("search_evidence", search_evidence_node)
-        graph_builder.add_node("review_evidence", review_evidence_node)
+        graph_builder.add_node("call_search", call_search_node)
+        graph_builder.add_node("tools", tools_node)
+        graph_builder.add_node("update_evidence", update_evidence_node)
+        graph_builder.add_node("agent_analyze", agent_analyze_node)
+        graph_builder.add_node("review", review_evidence_node)
         graph_builder.add_node("deep_verify", deep_verify_node)
         graph_builder.add_node("generate_verdict", generate_verdict_node)
 
         # 添加边
-        graph_builder.add_edge(START, "extract_claim")
-        graph_builder.add_edge("extract_claim", "search_evidence")
-        graph_builder.add_edge("search_evidence", "review_evidence")
+        graph_builder.add_edge(START, "call_search")
 
-        # review_evidence 通过 Command 动态路由，不需要显式添加边
-        # 可能的路由: → search_evidence, → deep_verify, → generate_verdict
+        # call_search → tools (生成 tool_calls)
+        graph_builder.add_edge("call_search", "tools")
 
-        # deep_verify 后继续搜索
-        graph_builder.add_edge("deep_verify", "search_evidence")
+        # tools → update_evidence (ToolMessage)
+        graph_builder.add_edge("tools", "update_evidence")
 
-        # generate_verdict 后结束
+        # update_evidence → agent_analyze (分析结果)
+        graph_builder.add_edge("update_evidence", "agent_analyze")
+
+        # agent_analyze → review (用户评估)
+        graph_builder.add_edge("agent_analyze", "review")
+
+        # review 通过 Command 动态路由:
+        # → call_search (继续搜索)
+        # → deep_verify (深度验证)
+        # → generate_verdict (生成结论)
+
+        # deep_verify → call_search (验证后继续搜索)
+        graph_builder.add_edge("deep_verify", "call_search")
+
+        # generate_verdict → END
         graph_builder.add_edge("generate_verdict", END)
 
         # 添加检查点记忆
@@ -84,7 +112,7 @@ class FactCheckGraph:
             interrupt_after=[],   # 不在节点后 interrupt，由节点内部控制
         )
 
-        logger.info("图编译完成，支持 interrupt 和 Command")
+        logger.info("图编译完成，支持基于 WebSearch 的完整工具调用流程")
 
         return compiled_graph
 

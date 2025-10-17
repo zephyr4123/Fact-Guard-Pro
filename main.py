@@ -46,6 +46,11 @@ def run_fact_check_agent():
             # 初始化状态
             initial_state = {
                 "messages": [HumanMessage(content=user_input)],
+                "claim": user_input,
+                "search_iterations": 0,
+                "max_iterations": 3,
+                "evidence_list": [],
+                "verified_sources": [],
             }
 
             logger.info(f"开始处理: {user_input}")
@@ -90,7 +95,8 @@ def run_fact_check_agent():
                             logger.debug(f"恢复事件: {resume_event}")
 
                             for resume_node, resume_output in resume_event.items():
-                                if "messages" in resume_output:
+                                # 检查 resume_output 是否为 None
+                                if resume_output is not None and "messages" in resume_output:
                                     for msg in resume_output["messages"]:
                                         if hasattr(msg, "content"):
                                             print(f"🤖 {msg.content}")
@@ -100,7 +106,8 @@ def run_fact_check_agent():
 
                     else:
                         # 正常节点输出
-                        if "messages" in node_output:
+                        # 检查 node_output 是否为 None
+                        if node_output is not None and "messages" in node_output:
                             for msg in node_output["messages"]:
                                 if hasattr(msg, "content"):
                                     print(f"🤖 {msg.content}")
