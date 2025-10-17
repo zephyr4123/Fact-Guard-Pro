@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """项目主入口
 
-提供命令行交互式聊天界面。
+提供事实核查 Agent 的命令行交互界面，支持 interrupt 和流式输出。
 """
 
 import sys
-from typing import Optional
+from langchain_core.messages import HumanMessage
+from langgraph.types import Command
 
 from agent import graph
 from agent.config import config
@@ -14,23 +15,25 @@ from agent.logger import setup_logger
 logger = setup_logger(__name__, level=config.log_level)
 
 
-def run_interactive_chat():
-    """运行交互式聊天"""
-    print("=" * 60)
-    print("🤖 WebSearch Chatbot - 网络搜索聊天机器人")
-    print("=" * 60)
+def run_fact_check_agent():
+    """运行事实核查 Agent"""
+    print("=" * 70)
+    print("🔍 Fact-Check Agent - 多轮验证搜索（事实核查）")
+    print("=" * 70)
     print(f"📌 LLM 模型: {config.llm.model}")
-    print(f"📌 支持工具: Tavily 网络搜索")
+    print(f"📌 搜索引擎: Tavily")
+    print(f"📌 功能特性: Interrupt + Command + Checkpoint 恢复")
     print("📌 输入 'quit' 或 'exit' 退出")
-    print("=" * 60)
+    print("=" * 70)
     print()
 
-    messages = []
+    # 配置字典（包含 thread_id）
+    config_dict = config.checkpoint.to_dict()
 
     while True:
         try:
             # 获取用户输入
-            user_input = input("👤 You: ").strip()
+            user_input = input("👤 请输入待核查的声明/问题: ").strip()
 
             if not user_input:
                 continue
@@ -40,34 +43,75 @@ def run_interactive_chat():
                 print("\n👋 再见！")
                 break
 
-            # 添加用户消息
-            messages.append(("user", user_input))
+            # 初始化状态
+            initial_state = {
+                "messages": [HumanMessage(content=user_input)],
+            }
 
-            # 调用图执行
-            logger.info(f"处理用户输入: {user_input}")
-            result = graph.invoke(
-                {"messages": messages},
-                config.checkpoint.to_dict(),
-            )
+            logger.info(f"开始处理: {user_input}")
 
-            # 获取最后的助手回复
-            if result and "messages" in result:
-                messages = result["messages"]
-                last_message = messages[-1]
+            # 使用流式调用
+            print("\n" + "=" * 70)
+            for event in graph.stream(initial_state, config_dict, stream_mode="updates"):
+                logger.debug(f"收到事件: {event}")
 
-                # 提取消息内容
-                if hasattr(last_message, "content"):
-                    assistant_reply = last_message.content
-                else:
-                    assistant_reply = str(last_message)
+                # 处理节点更新
+                for node_name, node_output in event.items():
+                    if node_name == "__interrupt__":
+                        # 遇到 interrupt
+                        logger.info("遇到 interrupt，等待用户输入")
 
-                print(f"\n🤖 Assistant: {assistant_reply}\n")
+                        # 获取 interrupt 的值（提示信息）
+                        interrupt_info = node_output[0]
+                        prompt = interrupt_info.value if hasattr(interrupt_info, 'value') else str(interrupt_info)
+
+                        print(f"\n{'='*70}")
+                        print(prompt)
+                        print(f"{'='*70}")
+
+                        # 获取用户反馈
+                        user_feedback = input("👤 您的反馈: ").strip()
+
+                        if not user_feedback:
+                            user_feedback = "3"  # 默认继续搜索
+
+                        logger.info(f"用户反馈: {user_feedback}")
+
+                        # 使用 Command 恢复执行
+                        # 传入用户反馈作为输入，节点会根据反馈返回 Command
+                        print("\n🔄 恢复执行...\n")
+
+                        # 继续流式处理（传入用户反馈）
+                        for resume_event in graph.stream(
+                            Command(resume=user_feedback),
+                            config_dict,
+                            stream_mode="updates"
+                        ):
+                            logger.debug(f"恢复事件: {resume_event}")
+
+                            for resume_node, resume_output in resume_event.items():
+                                if "messages" in resume_output:
+                                    for msg in resume_output["messages"]:
+                                        if hasattr(msg, "content"):
+                                            print(f"🤖 {msg.content}")
+
+                        # 跳出当前 event 循环
+                        break
+
+                    else:
+                        # 正常节点输出
+                        if "messages" in node_output:
+                            for msg in node_output["messages"]:
+                                if hasattr(msg, "content"):
+                                    print(f"🤖 {msg.content}")
+
+            print("\n" + "=" * 70 + "\n")
 
         except KeyboardInterrupt:
             print("\n\n👋 收到中断信号，退出中...")
             break
         except Exception as e:
-            logger.error(f"处理消息时出错: {str(e)}", exc_info=True)
+            logger.error(f"处理时出错: {str(e)}", exc_info=True)
             print(f"\n❌ 错误: {str(e)}\n")
 
 
@@ -77,8 +121,8 @@ def main():
         # 验证配置
         config.validate()
 
-        # 运行交互式聊天
-        run_interactive_chat()
+        # 运行事实核查 Agent
+        run_fact_check_agent()
 
     except Exception as e:
         logger.error(f"启动失败: {str(e)}", exc_info=True)
