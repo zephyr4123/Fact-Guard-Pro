@@ -402,6 +402,7 @@ def generate_verdict_node(state):
     claim = state.get("claim")
     evidence_list = state.get("evidence_list", [])
     verified_sources = state.get("verified_sources", [])
+    conversation_round=state.get("conversation_round", -1)
 
     logger.debug(f"生成结论: {claim}, 证据数: {len(evidence_list)}, 已验证: {len(verified_sources)}")
 
@@ -452,11 +453,13 @@ def generate_verdict_node(state):
         logger.info("结论生成成功")
         logger.debug(f"完整结论: {full_content}")
 
+        # 增加对话轮次
+
         return {
             "verdict": full_content,
-            "confidence": "中",  # 简化处理，实际可以从 LLM 响应中提取
-            "messages": [AIMessage(content=f"\n📋 事实核查结论:\n\n{full_content}")],
-            "allow_search": True
+            "messages": [AIMessage(content=f"\n📋 事实核查结论:\n\n{full_content}, 该轮对话结束，当前对话轮次：{conversation_round}")],
+            "allow_search": True,
+            "conversation_round": conversation_round+1
         }
 
     except Exception as e:

@@ -25,7 +25,9 @@ class State(TypedDict):
 
     # 最终结论
     verdict: Optional[str]  # 事实核查结论
-    confidence: Optional[str]  # 结论可信度(高/中/低)
 
     # 用户反馈
     user_action: Optional[str]  # 用户下一步操作(continue_search/deep_verify/generate_verdict/end)
+
+    # 当前对话轮次
+    coversation_round: int=1
