@@ -504,6 +504,7 @@ def generate_verdict_node(state):
             "verdict": full_content,
             "confidence": "中",  # 简化处理，实际可以从 LLM 响应中提取
             "messages": [AIMessage(content=f"\n📋 事实核查结论:\n\n{full_content}")],
+            "allow_search": True
         }
 
     except Exception as e:
