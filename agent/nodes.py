@@ -12,6 +12,7 @@ from agent.logger import setup_logger
 from agent.config import config
 from agent.llm_factory import LLMFactory
 from agent.tools import TavilyWebSearchTool, TimeTool
+from agent.prompt import ChatbotPrompt, ReviewPrompt, VerdictPrompt
 
 logger = setup_logger(__name__, level=config.log_level)
 
@@ -91,38 +92,13 @@ def chatbot_node(state):
             break
 
     # 构建系统提示
-    system_prompt = f"""你是一个事实核查助手。用户需要核查以下声明:
-
-"{claim}"
-
-你可以使用以下工具:
-1. tavily_search: 搜索网络信息
-2. get_current_time: 获取当前时间
-
-当前搜索轮次: {iterations + 1}/{max_iterations}
-允许搜索: {'是' if allow_search else '否'}
-时间信息: {time_info if time_info else '无'}
-
-**重要规则**:
-1. 如果查询中包含"最近"、"今天"、"昨天"、"这周"、"本月"等时间关键词:
-   - 如果没有时间信息（时间信息=无），先调用 get_current_time 获取当前时间
-   - 如果已有时间信息（时间信息不为空），则跳过 get_current_time
-
-2. 当调用 tavily_search 时:
-   - 如果 时间信息 不为空，**必须**将时间信息直接插入到搜索查询字符串中
-   - 例如: 如果 claim="nvidia今天是不是有什么大事", 时间信息="当前时间: 2025-10-17 (星期四)"
-   - 则搜索查询应为: "nvidia 2025-10-17 大事"
-   - **绝对不要**使用 start_date 或 end_date 参数，只能在 query 字符串中包含时间
-
-3. **搜索控制**:
-   - 如果 允许搜索=是，可以调用 tavily_search 进行搜索
-   - 如果 允许搜索=否，不要调用任何工具，直接结束
-
-4. 每轮只能搜索一次
-
-无论是否存在时间信息，当 允许搜索=是 时都需要调用 tavily_search 工具进行联网搜索，因为你的定位是网络信息收集者
-
-"""
+    system_prompt = ChatbotPrompt.build_system_prompt(
+        claim=claim,
+        iterations=iterations,
+        max_iterations=max_iterations,
+        allow_search=allow_search,
+        time_info=time_info,
+    )
 
     try:
         # 如果不允许搜索，直接返回空响应，让流程继续到 update_evidence
@@ -276,18 +252,11 @@ def review_evidence_node(state):
     evidence_count = len(state.get("evidence_list", []))
 
     # 构建提示消息
-    prompt = f"""
-📊 当前状态:
-- 搜索轮次: {iterations}/{max_iterations}
-- 累计证据: {evidence_count} 条
-
-请选择下一步操作:
-1. 继续搜索更多证据
-2. 深度验证某个证据来源 (格式: 2 url=<证据编号>)
-3. 生成最终结论
-
-请输入选项 (1/2/3):
-"""
+    prompt = ReviewPrompt.build_user_prompt(
+        iterations=iterations,
+        max_iterations=max_iterations,
+        evidence_count=evidence_count,
+    )
 
     logger.debug("等待用户输入...")
 
@@ -436,29 +405,12 @@ def generate_verdict_node(state):
 
     logger.debug(f"生成结论: {claim}, 证据数: {len(evidence_list)}, 已验证: {len(verified_sources)}")
 
-    # 构建系统提示（指导 LLM 如何生成结论）
-    system_prompt = """你是一个专业的事实核查专家。请基于用户的声明和搜索到的证据，生成详细的事实核查结论。
-
-结论格式:
-1. **结论**: 真实/部分真实/虚假/无法确定
-2. **可信度**: 高/中/低
-3. **关键支持证据**: 列举最重要的证据
-4. **建议**: 对用户的建议"""
-
-    # 构建用户提示
-    user_prompt = f"""请对以下声明进行事实核查:
-
-**待核查声明**: {claim}
-
-**已验证的可信来源数量**: {len(verified_sources)} 个
-
-请参考之前的搜索结果（完整消息历史），生成详细的事实核查结论。
-
-**注意：**
-
-不一定是权威媒体（如新华网、各大高校）的来源信息来源才是正确的，如果返回的结果中有多个媒体都认为是对的、或者有这个消息，那就可以认为是对的。尽信某些特定的不如不要信，牢记这个原则
-
-"""
+    # 使用提示词类构建提示
+    system_prompt = VerdictPrompt.SYSTEM_PROMPT
+    user_prompt = VerdictPrompt.build_user_prompt(
+        claim=claim,
+        verified_count=len(verified_sources),
+    )
 
     try:
         # 创建生成用 LLM（不绑定工具）
