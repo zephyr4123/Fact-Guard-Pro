@@ -97,15 +97,51 @@ def run_fact_check_agent():
                         ):
                             logger.debug(f"恢复事件: {resume_event}")
 
+                            # 处理嵌套的 interrupt
                             for resume_node, resume_output in resume_event.items():
-                                # 检查 resume_output 是否为 None
-                                if resume_output is not None and "messages" in resume_output:
-                                    for msg in resume_output["messages"]:
-                                        if hasattr(msg, "content"):
-                                            print(f"🤖 {msg.content}")
+                                if resume_node == "__interrupt__":
+                                    # 嵌套的 interrupt，递归处理
+                                    logger.info("遇到嵌套 interrupt，等待用户输入")
 
-                        # 跳出当前 event 循环
-                        break
+                                    # 获取 interrupt 的值（提示信息）
+                                    interrupt_info = resume_output[0]
+                                    nested_prompt = interrupt_info.value if hasattr(interrupt_info, 'value') else str(interrupt_info)
+
+                                    print(f"\n{'='*70}")
+                                    print(nested_prompt)
+                                    print(f"{'='*70}")
+
+                                    # 获取用户反馈
+                                    nested_feedback = input("👤 您的反馈: ").strip()
+
+                                    if not nested_feedback:
+                                        nested_feedback = "3"  # 默认生成结论
+
+                                    logger.info(f"用户反馈: {nested_feedback}")
+
+                                    # 递归恢复执行
+                                    print("\n🔄 恢复执行...\n")
+
+                                    for nested_event in graph.stream(
+                                        Command(resume=nested_feedback),
+                                        config_dict,
+                                        stream_mode="updates"
+                                    ):
+                                        logger.debug(f"嵌套恢复事件: {nested_event}")
+
+                                        for nested_node, nested_output in nested_event.items():
+                                            # 检查 nested_output 是否为 None
+                                            if nested_output is not None and "messages" in nested_output:
+                                                for msg in nested_output["messages"]:
+                                                    if hasattr(msg, "content"):
+                                                        print(f"🤖 {msg.content}")
+
+                                else:
+                                    # 正常节点输出
+                                    if resume_output is not None and "messages" in resume_output:
+                                        for msg in resume_output["messages"]:
+                                            if hasattr(msg, "content"):
+                                                print(f"🤖 {msg.content}")
 
                     else:
                         # 正常节点输出

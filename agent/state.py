@@ -13,6 +13,7 @@ class State(TypedDict):
     search_query: Optional[str]  # 当前搜索查询
     search_iterations: int  # 搜索轮数
     max_iterations: int  # 最大搜索轮数
+    allow_search: bool  # 是否允许进行搜索（True=允许，False=已完成本轮搜索）
 
     # 证据收集
     evidence_list: list  # 所有搜索到的证据
