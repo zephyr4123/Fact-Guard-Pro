@@ -121,10 +121,11 @@ def process_graph_events(input_data, config_dict):
                                     formatted = format_search_results(msg.content)
                                     print(formatted)
                                 else:
-                                    # 如果是深度验证的格式化报告，跳过（已在 deep_verify_node 中打印）
+                                    # 深度验证报告直接打印（不添加🤖前缀）
                                     if "深度验证报告" in msg.content:
-                                        continue
-                                    print(f"🤖 {msg.content}")
+                                        print(msg.content)
+                                    else:
+                                        print(f"🤖 {msg.content}")
 
             # 如果遇到 interrupt，跳出事件循环
             if has_interrupt:
