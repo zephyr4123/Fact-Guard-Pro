@@ -390,20 +390,23 @@ def deep_verify_node(state):
         return {
             "messages": [
                 AIMessage(content=f"⚠️ 未找到对应证据，跳过验证"),
-                HumanMessage(content=f"请继续搜索: {claim}")
             ],
-            "allow_search": True,
+            "allow_search": False,  # 需要用户重新选择操作
         }
 
     try:
+        # 获取当前时间信息
+        time_info = time_tool.execute()
+
         # 创建深度验证器
         verifier = DeepVerifier()
 
-        # 执行深度验证
+        # 执行深度验证（注入时间信息）
         report = verifier.verify(
             url=target_url,
             tavily_snippet=target_evidence.get("content", ""),
             claim=claim,
+            time_info=time_info,
         )
 
         # 格式化报告
@@ -430,9 +433,8 @@ def deep_verify_node(state):
             "messages": [
                 AIMessage(content=formatted_report),  # 将报告添加到消息历史
                 AIMessage(content=summary_message),
-                HumanMessage(content=f"请继续搜索: {claim}")
             ],
-            "allow_search": True,  # 验证后允许继续搜索
+            "allow_search": False,  # 验证后禁止继续搜索，需要用户决策
         }
 
     except Exception as e:
@@ -440,9 +442,8 @@ def deep_verify_node(state):
         return {
             "messages": [
                 AIMessage(content=f"❌ 深度验证失败: {str(e)}"),
-                HumanMessage(content=f"请继续搜索: {claim}")
             ],
-            "allow_search": True,
+            "allow_search": False,  # 验证失败后也需要用户决策
         }
 
 

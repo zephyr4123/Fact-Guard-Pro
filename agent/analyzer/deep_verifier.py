@@ -43,6 +43,7 @@ class DeepVerifier:
         publish_time: Optional[str],
         title: Optional[str],
         claim: str,
+        time_info: str,
     ) -> str:
         """分析来源可信度
 
@@ -70,6 +71,8 @@ class DeepVerifier:
 请提供简洁的可信度评估（2-3 句话）。"""
 
         user_prompt = f"""请评估以下来源的可信度:
+
+当前时间: {time_info}
 
 **待核查声明**: {claim}
 
@@ -102,6 +105,7 @@ class DeepVerifier:
         tavily_snippet: str,
         full_content: Optional[str],
         claim: str,
+        time_info: str,
     ) -> str:
         """对比 Tavily snippet 与完整正文
 
@@ -131,6 +135,8 @@ class DeepVerifier:
 请提供简洁的一致性分析（2-3 句话）。"""
 
         user_prompt = f"""请对比以下摘要与完整正文:
+
+当前时间: {time_info}
 
 **待核查声明**: {claim}
 
@@ -164,6 +170,7 @@ class DeepVerifier:
         url: str,
         tavily_snippet: str,
         claim: str,
+        time_info: str,
     ) -> Dict[str, any]:
         """执行完整的深度验证流程
 
@@ -203,6 +210,7 @@ class DeepVerifier:
                 publish_time=scraped_data.get("publish_time"),
                 title=scraped_data.get("title"),
                 claim=claim,
+                time_info=time_info,
             )
             report["credibility_analysis"] = credibility
 
@@ -211,6 +219,7 @@ class DeepVerifier:
                 tavily_snippet=tavily_snippet,
                 full_content=scraped_data.get("content"),
                 claim=claim,
+                time_info=time_info,
             )
             report["consistency_check"] = consistency
 

@@ -58,7 +58,7 @@ class FactCheckGraph:
                                     review (用户评估)
                                     ↓
                                     ├─ 继续搜索 → chatbot (循环)
-                                    ├─ 深度验证 → deep_verify → chatbot
+                                    ├─ 深度验证 → deep_verify → update_evidence → review (回到用户决策)
                                     └─ 生成结论 → generate_verdict → END
 
         Returns:
@@ -100,8 +100,8 @@ class FactCheckGraph:
         # → deep_verify (深度验证)
         # → generate_verdict (生成结论)
 
-        # deep_verify → chatbot (验证后继续搜索)
-        graph_builder.add_edge("deep_verify", "chatbot")
+        # deep_verify → update_evidence → review (验证后回到用户决策)
+        graph_builder.add_edge("deep_verify", "update_evidence")
 
         # generate_verdict → END
         graph_builder.add_edge("generate_verdict", END)
