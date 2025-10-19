@@ -90,7 +90,7 @@ class LLMFactory:
                 return llm
 
             # 绑定工具
-            llm_with_tools = llm.bind_tools(tools)
+            llm_with_tools = llm.bind_tools(tools, tool_choice="required")
             logger.info(
                 f"创建绑定工具的 LLM (model={actual_model}, "
                 f"temperature={actual_temperature}, "

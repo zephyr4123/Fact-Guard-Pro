@@ -23,9 +23,9 @@ tavily_tool = TavilyWebSearchTool()
 time_tool = TimeTool()
 
 # 获取 LangChain 工具
+# 注意: time_tool 不再绑定到 LLM,而是在提示词中直接注入时间信息
 tools_list = [
     tavily_tool.get_langchain_tool(),
-    time_tool.get_langchain_tool(),
 ]
 
 # 创建工具节点
@@ -61,7 +61,7 @@ def chatbot_node(state):
     """智能聊天机器人节点
 
     使用绑定了工具的 LLM，让其自动判断是否需要调用工具。
-    支持自动调用搜索工具和时间工具。
+    支持自动调用搜索工具。时间信息通过提示词直接注入。
 
     Args:
         state: 当前状态
@@ -69,6 +69,7 @@ def chatbot_node(state):
     Returns:
         更新后的状态
     """
+    logger.info(f"当前 messages 数量: {len(state['messages'])}")
     logger.info("节点: chatbot_node")
 
     claim = state.get("claim")
@@ -81,15 +82,10 @@ def chatbot_node(state):
     # - 用户选择"继续搜索"或"深度验证"后，allow_search 会被重新设置为 True
     allow_search = state.get("allow_search", True)
 
-    tool_messages = [msg for msg in state["messages"] if isinstance(msg, ToolMessage)]
+    # 直接获取当前时间信息（不再通过工具调用）
+    time_info = time_tool.execute()
 
-    # 检查消息历史中是否有时间工具的结果
-    time_info = None
-    for msg in tool_messages:
-        if hasattr(msg, "name") and msg.name == "get_current_time":
-            time_info = msg.content
-            logger.info(f"检测到时间工具结果: {time_info}")
-            break
+    
 
     # 构建系统提示
     system_prompt = ChatbotPrompt.build_system_prompt(
@@ -111,7 +107,7 @@ def chatbot_node(state):
             }
 
         # 创建绑定工具的 LLM
-        llm = LLMFactory.create_agent_llm(tools=tools_list)
+        llm = LLMFactory.create_agent_llm(tools=tools_list, temperature=0.7)
 
         # 构建消息（使用完整历史）
         messages = [
@@ -402,7 +398,8 @@ def generate_verdict_node(state):
     claim = state.get("claim")
     evidence_list = state.get("evidence_list", [])
     verified_sources = state.get("verified_sources", [])
-    conversation_round=state.get("conversation_round", -1)
+    conversation_round=state.get("conversation_round", 1)
+    logger.info(f"当前对话轮次{conversation_round}")
 
     logger.debug(f"生成结论: {claim}, 证据数: {len(evidence_list)}, 已验证: {len(verified_sources)}")
 
@@ -411,6 +408,7 @@ def generate_verdict_node(state):
     user_prompt = VerdictPrompt.build_user_prompt(
         claim=claim,
         verified_count=len(verified_sources),
+        time_info=time_tool.execute()
     )
 
     try:

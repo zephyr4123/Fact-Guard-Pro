@@ -30,4 +30,4 @@ class State(TypedDict):
     user_action: Optional[str]  # 用户下一步操作(continue_search/deep_verify/generate_verdict/end)
 
     # 当前对话轮次
-    coversation_round: int=1
+    conversation_round: int=1

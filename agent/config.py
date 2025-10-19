@@ -20,8 +20,8 @@ class LLMConfig:
     model: str = "qwen-plus-latest"
     api_key: Optional[str] = None
     base_url: Optional[str] = None
-    temperature: float = 0.7
-    max_tokens: int = 2000
+    temperature: float = 0.1
+    max_tokens: int = 20000
 
     @classmethod
     def from_env(cls) -> "LLMConfig":

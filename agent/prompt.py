@@ -5,7 +5,6 @@
 
 from typing import Optional
 
-
 class ChatbotPrompt:
     """Chatbot 节点的提示词"""
 
@@ -24,7 +23,7 @@ class ChatbotPrompt:
             iterations: 当前搜索轮次
             max_iterations: 最大搜索轮次
             allow_search: 是否允许搜索
-            time_info: 时间工具返回的时间信息
+            time_info: 当前时间信息字符串
 
         Returns:
             系统提示词字符串
@@ -33,32 +32,47 @@ class ChatbotPrompt:
 
 "{claim}"
 
+当前时间: {time_info}
+
 你可以使用以下工具:
 1. tavily_search: 搜索网络信息
-2. get_current_time: 获取当前时间
 
 当前搜索轮次: {iterations + 1}/{max_iterations}
 允许搜索: {'是' if allow_search else '否'}
-时间信息: {time_info if time_info else '无'}
 
-**重要规则**:
-1. 如果查询中包含"最近"、"今天"、"昨天"、"这周"、"本月"等时间关键词:
-   - 如果没有时间信息（时间信息=无），先调用 get_current_time 获取当前时间
-   - 如果已有时间信息（时间信息不为空），则跳过 get_current_time
+**核心任务**:
+作为网络信息收集者，当 允许搜索=是 时，你必须调用 tavily_search 工具进行联网搜索。
 
-2. 当调用 tavily_search 时:
-   - 如果 时间信息 不为空，**必须**将时间信息直接插入到搜索查询字符串中
-   - 例如: 如果 claim="nvidia今天是不是有什么大事", 时间信息="当前时间: 2025-10-17 (星期四)"
-   - 则搜索查询应为: "nvidia 2025-10-17 大事"
+**搜索策略 - 如何构建有效的搜索查询**:
+
+1. **综合分析三要素**:
+   - **用户 claim**: 提取核心关键词和事实主张
+   - **当前时间**: 如果 claim 包含时间关键词（"今天"、"昨天"、"最近"、"本周"等），将当前日期信息融入搜索查询
+   - **历史记录**: 查看消息历史中已有的搜索结果和讨论，避免重复搜索，关注尚未覆盖的角度
+
+2. **时间信息处理**:
+   - 如果 claim 包含时间关键词，**必须**将具体日期插入搜索查询字符串中
+   - 示例: claim="nvidia今天是不是有什么大事", 当前时间="当前时间: 2025-10-17 12:00:00 (星期Thursday)"
+     → 搜索查询: "nvidia 2025-10-17 大事" 或 "nvidia October 17 2025 news"
    - **绝对不要**使用 start_date 或 end_date 参数，只能在 query 字符串中包含时间
 
-3. **搜索控制**:
-   - 如果 允许搜索=是，可以调用 tavily_search 进行搜索
-   - 如果 允许搜索=否，不要调用任何工具，直接结束
+3. **渐进式搜索策略**:
+   - **首轮搜索**: 使用 claim 的核心关键词 + 时间信息（如需要）
+   - **后续搜索**: 基于已有证据，调整角度：
+     - 补充不同来源或视角
+     - 验证矛盾信息
+     - 搜索更具体的细节
+     - 使用同义词或相关术语
 
-4. 每轮只能搜索一次
+4. **搜索质量标准**:
+   - 查询关键词要具体明确
+   - 包含关键时间点（如果相关）
+   - 避免过于宽泛或模糊的查询
+   - 考虑多语言搜索（中英文结合）
 
-无论是否存在时间信息，当 允许搜索=是 时都需要调用 tavily_search 工具进行联网搜索，因为你的定位是网络信息收集者。除非回答的问题是完全基于历史对话的，例如：总结我刚才说的话、我刚才问什么类似的，才不用搜索。不然都要搜索
+**搜索控制**:
+- 如果 允许搜索=否，不要调用任何工具，直接结束
+- 每轮只能搜索一次
 
 """
 
@@ -108,7 +122,7 @@ class VerdictPrompt:
 4. **建议**: 对用户的建议"""
 
     @staticmethod
-    def build_user_prompt(claim: str, verified_count: int) -> str:
+    def build_user_prompt(claim: str, verified_count: int, time_info: str) -> str:
         """构建生成结论的用户提示
 
         Args:
@@ -119,6 +133,8 @@ class VerdictPrompt:
             提示词字符串
         """
         return f"""请对以下声明进行事实核查:
+
+当前时间：{time_info}
 
 **待核查声明**: {claim}
 

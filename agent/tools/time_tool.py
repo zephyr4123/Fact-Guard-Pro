@@ -68,21 +68,12 @@ class TimeTool(BaseTool):
             now = datetime.now()
 
             # 格式化输出
-            result = {
-                "date": now.strftime("%Y-%m-%d"),
-                "time": now.strftime("%H:%M:%S"),
-                "weekday": now.strftime("%A"),
-                "timezone": timezone,
-                "timestamp": now.timestamp(),
-            }
-
             formatted = (
-                f"当前时间: {result['date']} {result['time']} ({result['weekday']})\n"
-                f"时区: {result['timezone']}\n"
-                f"Unix 时间戳: {result['timestamp']}"
+                f"当前时间: {now.strftime('%Y-%m-%d')} {now.strftime('%H:%M:%S')} "
+                f"(星期{now.strftime('%A')})"
             )
 
-            logger.info(f"查询时间: {result['date']} {result['time']}")
+            logger.info(f"查询时间: {now.strftime('%Y-%m-%d %H:%M:%S')}")
             return formatted
 
         except Exception as e:
