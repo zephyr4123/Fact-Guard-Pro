@@ -65,6 +65,29 @@ class TavilyConfig:
             raise ValueError("TAVILY_API_KEY 未配置，请在 .env 文件中设置")
 
 @dataclass
+class ZenRowsConfig:
+    """ZenRows 网页抓取配置"""
+
+    api_key: Optional[str] = None
+    timeout: int = 30
+    js_render: bool = False  # 默认不启用 JavaScript 渲染
+
+    @classmethod
+    def from_env(cls) -> "ZenRowsConfig":
+        """从环境变量创建配置"""
+        return cls(
+            api_key=os.getenv("ZENROWS_API_KEY"),
+            timeout=int(os.getenv("ZENROWS_TIMEOUT", str(cls.timeout))),
+            js_render=os.getenv("ZENROWS_JS_RENDER", "false").lower() == "true",
+        )
+
+    def validate(self) -> None:
+        """验证配置有效性"""
+        if not self.api_key:
+            raise ValueError("ZENROWS_API_KEY 未配置，请在 .env 文件中设置")
+
+
+@dataclass
 class CheckpointConfig:
     """Checkpoint 检查点配置"""
 
@@ -88,6 +111,7 @@ class AppConfig:
 
     llm: LLMConfig
     tavily: TavilyConfig
+    zenrows: ZenRowsConfig
     checkpoint: CheckpointConfig
     debug: bool = False
     log_level: str = "INFO"
@@ -98,6 +122,7 @@ class AppConfig:
         return cls(
             llm=LLMConfig.from_env(),
             tavily=TavilyConfig.from_env(),
+            zenrows=ZenRowsConfig.from_env(),
             checkpoint=CheckpointConfig.from_env(),
             debug=os.getenv("DEBUG", "false").lower() == "true",
             log_level=os.getenv("LOG_LEVEL", "INFO").upper(),
@@ -107,6 +132,7 @@ class AppConfig:
         """验证所有配置"""
         self.llm.validate()
         self.tavily.validate()
+        self.zenrows.validate()
 
 
 # 全局配置实例

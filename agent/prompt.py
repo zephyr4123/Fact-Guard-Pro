@@ -147,3 +147,27 @@ class VerdictPrompt:
 不一定是权威媒体（如新华网、各大高校）的来源信息来源才是正确的，如果返回的结果中有多个媒体都认为是对的、或者有这个消息，那就可以认为是对的。尽信某些特定的不如不要信，牢记这个原则
 
 """
+
+
+class DeepVerifyPrompt:
+    """深度验证节点的提示词"""
+
+    @staticmethod
+    def build_verification_summary(report_count: int, latest_url: str) -> str:
+        """构建深度验证完成后的消息
+
+        Args:
+            report_count: 总验证报告数
+            latest_url: 最新验证的 URL
+
+        Returns:
+            展示给用户的消息
+        """
+        return f"""
+✅ **深度验证已完成**
+
+验证 URL: {latest_url}
+总验证次数: {report_count} 次
+
+深度验证报告已生成，可继续搜索或生成最终结论。
+"""

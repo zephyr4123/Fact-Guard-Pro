@@ -12,7 +12,8 @@ from agent.logger import setup_logger
 from agent.config import config
 from agent.llm_factory import LLMFactory
 from agent.tools import TavilyWebSearchTool, TimeTool
-from agent.prompt import ChatbotPrompt, ReviewPrompt, VerdictPrompt
+from agent.prompt import ChatbotPrompt, ReviewPrompt, VerdictPrompt, DeepVerifyPrompt
+from agent.analyzer import DeepVerifier
 
 logger = setup_logger(__name__, level=config.log_level)
 
@@ -354,7 +355,13 @@ def review_evidence_node(state):
 def deep_verify_node(state):
     """深度验证节点
 
-    对指定来源进行深度分析(可以扩展为访问URL内容等)。
+    使用 ZenRows 抓取完整网页内容，执行智能事实溯源分析。
+
+    核心功能:
+    1. 抓取完整网页内容
+    2. 分析来源可信度
+    3. 对比 Tavily snippet 与完整正文
+    4. 生成深度验证报告
 
     Args:
         state: 当前状态
@@ -365,21 +372,78 @@ def deep_verify_node(state):
     logger.info("节点: deep_verify_node")
 
     target_url = state.get("target_url")
-    logger.debug(f"深度验证URL: {target_url}")
-
-    # 这里可以扩展为实际访问URL内容
-    # 目前简化为标记为已验证
+    claim = state.get("claim")
+    evidence_list = state.get("evidence_list", [])
+    verification_reports = state.get("verification_reports", [])
     verified_sources = state.get("verified_sources", [])
-    verified_sources.append(target_url)
 
-    return {
-        "verified_sources": verified_sources,
-        "messages": [
-            AIMessage(content=f"✅ 已深度验证: {target_url}\n继续搜索更多证据..."),
-            HumanMessage(content=f"请继续搜索: {state.get('claim')}")
-        ],
-        "allow_search": True,  # 验证后允许继续搜索
-    }
+    logger.info(f"开始深度验证: {target_url}")
+
+    # 找到对应的 Tavily 搜索结果
+    target_evidence = next(
+        (e for e in evidence_list if e.get("url") == target_url),
+        None
+    )
+
+    if not target_evidence:
+        logger.warning(f"未找到对应的证据: {target_url}")
+        return {
+            "messages": [
+                AIMessage(content=f"⚠️ 未找到对应证据，跳过验证"),
+                HumanMessage(content=f"请继续搜索: {claim}")
+            ],
+            "allow_search": True,
+        }
+
+    try:
+        # 创建深度验证器
+        verifier = DeepVerifier()
+
+        # 执行深度验证
+        report = verifier.verify(
+            url=target_url,
+            tavily_snippet=target_evidence.get("content", ""),
+            claim=claim,
+        )
+
+        # 格式化报告
+        formatted_report = verifier.format_report(report)
+
+        # 打印报告到控制台（用户可见）
+        print(formatted_report)
+        logger.info(f"深度验证完成: {target_url} (状态: {report['status']})")
+
+        # 更新状态
+        verification_reports.append(report)
+        if report["status"] in ["success", "partial"]:
+            verified_sources.append(target_url)
+
+        # 构建友好消息
+        summary_message = DeepVerifyPrompt.build_verification_summary(
+            report_count=len(verification_reports),
+            latest_url=target_url,
+        )
+
+        return {
+            "verification_reports": verification_reports,
+            "verified_sources": verified_sources,
+            "messages": [
+                AIMessage(content=formatted_report),  # 将报告添加到消息历史
+                AIMessage(content=summary_message),
+                HumanMessage(content=f"请继续搜索: {claim}")
+            ],
+            "allow_search": True,  # 验证后允许继续搜索
+        }
+
+    except Exception as e:
+        logger.error(f"深度验证失败: {target_url}, 错误: {str(e)}")
+        return {
+            "messages": [
+                AIMessage(content=f"❌ 深度验证失败: {str(e)}"),
+                HumanMessage(content=f"请继续搜索: {claim}")
+            ],
+            "allow_search": True,
+        }
 
 
 def generate_verdict_node(state):

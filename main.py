@@ -57,11 +57,11 @@ def run_fact_check_agent():
 
             # 使用流式调用
             print("\n" + "=" * 70)
-            for event in graph.stream(initial_state,config_dict, stream_mode="values"):
+            for event in graph.stream(initial_state,config_dict, stream_mode="updates"):
                 logger.debug(f"收到事件: {event}")
-                if "messages" in event:
-                    event["messages"][-1].pretty_print()
-                print(event)
+                # if "messages" in event:
+                #     event["messages"][-1].pretty_print()
+                # print(event)
 
                 # 处理节点更新
                 for node_name, node_output in event.items():

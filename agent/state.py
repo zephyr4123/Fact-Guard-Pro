@@ -22,6 +22,7 @@ class State(TypedDict):
     # 深度验证
     target_url: Optional[str]  # 需要深度验证的URL
     verified_sources: list  # 已验证的可信来源
+    verification_reports: list  # 深度验证报告列表
 
     # 最终结论
     verdict: Optional[str]  # 事实核查结论

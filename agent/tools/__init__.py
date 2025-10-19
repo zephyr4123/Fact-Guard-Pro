@@ -6,5 +6,6 @@
 from agent.tools.base_tool import BaseTool
 from agent.tools.tavily_websearch_tool import TavilyWebSearchTool
 from agent.tools.time_tool import TimeTool
+from agent.tools.web_scraper_tool import WebScraperTool
 
-__all__ = ["BaseTool", "TavilyWebSearchTool", "TimeTool"]
+__all__ = ["BaseTool", "TavilyWebSearchTool", "TimeTool", "WebScraperTool"]
