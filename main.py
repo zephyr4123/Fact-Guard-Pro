@@ -1,7 +1,12 @@
 #!/usr/bin/env python3
 """项目主入口
 
-提供事实核查 Agent 的命令行交互界面，支持 interrupt 和流式输出。
+提供事实核查 Agent 的命令行交互界面，支持无限次 interrupt 和流式输出。
+
+核心设计：
+- 使用 while 循环处理 interrupt，避免嵌套 for 循环的深度限制
+- 每次 interrupt 后更新输入为 Command(resume=user_feedback)
+- 支持无限次用户交互（继续搜索、深度验证、生成报告）
 """
 
 import sys
@@ -13,6 +18,70 @@ from agent.config import config
 from agent.logger import setup_logger
 
 logger = setup_logger(__name__, level=config.log_level)
+
+
+def process_graph_events(input_data, config_dict):
+    """处理图执行事件，支持无限次 interrupt
+
+    使用 while 循环递归处理 interrupt，避免嵌套 for 循环的深度限制。
+
+    Args:
+        input_data: 初始状态或 Command 对象
+        config_dict: LangGraph 配置字典
+    """
+    # 使用 while 循环持续处理，直到没有 interrupt
+    while True:
+        has_interrupt = False
+
+        # 流式处理当前输入
+        for event in graph.stream(input_data, config_dict, stream_mode="updates"):
+            logger.debug(f"收到事件: {event}")
+
+            # 处理每个节点的输出
+            for node_name, node_output in event.items():
+                if node_name == "__interrupt__":
+                    # 遇到 interrupt，设置标记
+                    has_interrupt = True
+                    logger.info("遇到 interrupt，等待用户输入")
+
+                    # 获取 interrupt 的值（提示信息）
+                    interrupt_info = node_output[0]
+                    prompt = interrupt_info.value if hasattr(interrupt_info, 'value') else str(interrupt_info)
+
+                    print(f"\n{'='*70}")
+                    print(prompt)
+                    print(f"{'='*70}")
+
+                    # 获取用户反馈
+                    user_feedback = input("👤 您的反馈: ").strip()
+
+                    if not user_feedback:
+                        user_feedback = "3"  # 默认生成结论
+
+                    logger.info(f"用户反馈: {user_feedback}")
+
+                    # 更新输入为 Command(resume=user_feedback)
+                    # 下一轮 while 循环会用这个输入继续执行
+                    input_data = Command(resume=user_feedback)
+                    print("\n🔄 恢复执行...\n")
+
+                    # 跳出当前事件循环，进入下一轮 while 循环
+                    break
+
+                else:
+                    # 正常节点输出
+                    if node_output is not None and "messages" in node_output:
+                        for msg in node_output["messages"]:
+                            if hasattr(msg, "content"):
+                                print(f"🤖 {msg.content}")
+
+            # 如果遇到 interrupt，跳出事件循环
+            if has_interrupt:
+                break
+
+        # 如果没有遇到 interrupt，说明流程已完成，退出 while 循环
+        if not has_interrupt:
+            break
 
 
 def run_fact_check_agent():
@@ -55,102 +124,9 @@ def run_fact_check_agent():
 
             logger.info(f"开始处理: {user_input}")
 
-            # 使用流式调用
+            # 使用新的事件处理函数，支持无限次 interrupt
             print("\n" + "=" * 70)
-            for event in graph.stream(initial_state,config_dict, stream_mode="updates"):
-                logger.debug(f"收到事件: {event}")
-                # if "messages" in event:
-                #     event["messages"][-1].pretty_print()
-                # print(event)
-
-                # 处理节点更新
-                for node_name, node_output in event.items():
-                    if node_name == "__interrupt__":
-                        # 遇到 interrupt
-                        logger.info("遇到 interrupt，等待用户输入")
-
-                        # 获取 interrupt 的值（提示信息）
-                        interrupt_info = node_output[0]
-                        prompt = interrupt_info.value if hasattr(interrupt_info, 'value') else str(interrupt_info)
-
-                        print(f"\n{'='*70}")
-                        print(prompt)
-                        print(f"{'='*70}")
-
-                        # 获取用户反馈
-                        user_feedback = input("👤 您的反馈: ").strip()
-
-                        if not user_feedback:
-                            user_feedback = "3"  # 默认继续搜索
-
-                        logger.info(f"用户反馈: {user_feedback}")
-
-                        # 使用 Command 恢复执行
-                        # 传入用户反馈作为输入，节点会根据反馈返回 Command
-                        print("\n🔄 恢复执行...\n")
-
-                        # 继续流式处理（传入用户反馈）
-                        for resume_event in graph.stream(
-                            Command(resume=user_feedback),
-                            config_dict,
-                            stream_mode="updates"
-                        ):
-                            logger.debug(f"恢复事件: {resume_event}")
-
-                            # 处理嵌套的 interrupt
-                            for resume_node, resume_output in resume_event.items():
-                                if resume_node == "__interrupt__":
-                                    # 嵌套的 interrupt，递归处理
-                                    logger.info("遇到嵌套 interrupt，等待用户输入")
-
-                                    # 获取 interrupt 的值（提示信息）
-                                    interrupt_info = resume_output[0]
-                                    nested_prompt = interrupt_info.value if hasattr(interrupt_info, 'value') else str(interrupt_info)
-
-                                    print(f"\n{'='*70}")
-                                    print(nested_prompt)
-                                    print(f"{'='*70}")
-
-                                    # 获取用户反馈
-                                    nested_feedback = input("👤 您的反馈: ").strip()
-
-                                    if not nested_feedback:
-                                        nested_feedback = "3"  # 默认生成结论
-
-                                    logger.info(f"用户反馈: {nested_feedback}")
-
-                                    # 递归恢复执行
-                                    print("\n🔄 恢复执行...\n")
-
-                                    for nested_event in graph.stream(
-                                        Command(resume=nested_feedback),
-                                        config_dict,
-                                        stream_mode="updates"
-                                    ):
-                                        logger.debug(f"嵌套恢复事件: {nested_event}")
-
-                                        for nested_node, nested_output in nested_event.items():
-                                            # 检查 nested_output 是否为 None
-                                            if nested_output is not None and "messages" in nested_output:
-                                                for msg in nested_output["messages"]:
-                                                    if hasattr(msg, "content"):
-                                                        print(f"🤖 {msg.content}")
-
-                                else:
-                                    # 正常节点输出
-                                    if resume_output is not None and "messages" in resume_output:
-                                        for msg in resume_output["messages"]:
-                                            if hasattr(msg, "content"):
-                                                print(f"🤖 {msg.content}")
-
-                    else:
-                        # 正常节点输出
-                        # 检查 node_output 是否为 None
-                        if node_output is not None and "messages" in node_output:
-                            for msg in node_output["messages"]:
-                                if hasattr(msg, "content"):
-                                    print(f"🤖 {msg.content}")
-
+            process_graph_events(initial_state, config_dict)
             print("\n" + "=" * 70 + "\n")
 
         except KeyboardInterrupt:
