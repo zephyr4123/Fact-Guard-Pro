@@ -412,8 +412,7 @@ def deep_verify_node(state):
         # 格式化报告
         formatted_report = verifier.format_report(report)
 
-        # 打印报告到控制台（用户可见）
-        print(formatted_report)
+        # 注意：报告会在 main.py 中打印，这里不再打印以避免重复
         logger.info(f"深度验证完成: {target_url} (状态: {report['status']})")
 
         # 更新状态

@@ -10,7 +10,8 @@
 """
 
 import sys
-from langchain_core.messages import HumanMessage
+import json
+from langchain_core.messages import HumanMessage, ToolMessage
 from langgraph.types import Command
 
 from agent import graph
@@ -18,6 +19,47 @@ from agent.config import config
 from agent.logger import setup_logger
 
 logger = setup_logger(__name__, level=config.log_level)
+
+
+def format_search_results(content: str) -> str:
+    """格式化搜索结果为用户友好的输出
+
+    Args:
+        content: 工具调用的原始 JSON 结果
+
+    Returns:
+        格式化后的可读文本
+    """
+    try:
+        data = json.loads(content)
+
+        # 检查是否是 Tavily 搜索结果
+        if isinstance(data, dict) and "results" in data:
+            results = data.get("results", [])
+            if not results:
+                return "🔍 未找到相关搜索结果"
+
+            output_lines = [f"\n🔍 搜索结果（共 {len(results)} 条）:\n"]
+
+            for idx, result in enumerate(results, 1):
+                title = result.get("title", "无标题")
+                url = result.get("url", "")
+                content_snippet = result.get("content", "")
+                score = result.get("score", 0)
+
+                output_lines.append(f"【{idx}】{title}")
+                output_lines.append(f"   📎 {url}")
+                output_lines.append(f"   📝 {content_snippet[:150]}..." if len(content_snippet) > 150 else f"   📝 {content_snippet}")
+                output_lines.append(f"   ⭐ 相关度: {score:.2f}\n")
+
+            return "\n".join(output_lines)
+
+        # 如果不是 Tavily 结果，返回原始内容
+        return content
+
+    except json.JSONDecodeError:
+        # 不是 JSON，直接返回原始内容
+        return content
 
 
 def process_graph_events(input_data, config_dict):
@@ -72,8 +114,17 @@ def process_graph_events(input_data, config_dict):
                     # 正常节点输出
                     if node_output is not None and "messages" in node_output:
                         for msg in node_output["messages"]:
-                            if hasattr(msg, "content"):
-                                print(f"🤖 {msg.content}")
+                            if hasattr(msg, "content") and msg.content and msg.content.strip():
+                                # 处理工具调用结果
+                                if isinstance(msg, ToolMessage):
+                                    # 格式化搜索结果并打印
+                                    formatted = format_search_results(msg.content)
+                                    print(formatted)
+                                else:
+                                    # 如果是深度验证的格式化报告，跳过（已在 deep_verify_node 中打印）
+                                    if "深度验证报告" in msg.content:
+                                        continue
+                                    print(f"🤖 {msg.content}")
 
             # 如果遇到 interrupt，跳出事件循环
             if has_interrupt:
