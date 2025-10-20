@@ -51,3 +51,5 @@ logs/
 
 # Project-specific
 CLAUDE.md
+tests/
+.claude/
